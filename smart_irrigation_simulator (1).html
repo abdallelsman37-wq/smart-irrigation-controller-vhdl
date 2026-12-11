@@ -1,0 +1,853 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>محاكي نظام الري الذكي على FPGA (VHDL Simulator)</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    @keyframes dropFall {
+      0% { transform: translateY(0px); opacity: 0.95; }
+      100% { transform: translateY(38px); opacity: 0; }
+    }
+    .animate-drop { animation: dropFall 0.7s linear infinite; }
+    .animate-drop-delay { animation: dropFall 0.7s linear 0.35s infinite; }
+    @keyframes rainFall {
+      0% { transform: translateY(0px); opacity: 0.85; }
+      100% { transform: translateY(85px); opacity: 0; }
+    }
+    .animate-rain { animation: rainFall 0.55s linear infinite; }
+    .animate-rain-2 { animation: rainFall 0.55s linear 0.25s infinite; }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased p-4 sm:p-6">
+  <div class="max-w-7xl mx-auto space-y-5">
+
+    <!-- Header & Simulation Toolbar -->
+    <header class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+      <div class="space-y-1">
+        <div class="flex flex-wrap items-center gap-2">
+          <h1 class="text-lg sm:text-xl font-bold text-[var(--foreground)]">
+            محاكي نظام الري الذكي على FPGA
+          </h1>
+          <span class="px-2.5 py-0.5 text-xs font-mono rounded-full bg-[var(--primary)] text-[var(--primary-foreground)]">
+            VHDL FSM Simulator
+          </span>
+        </div>
+        <p class="text-xs text-[var(--muted-foreground)]">
+          محاكاة مطابقة لكود <span class="font-mono">smart_irrigation_controller.vhd</span> — تحكم في مفاتيح البوردة أو شغّل سيناريوهات الـ Testbench تلقائياً.
+        </p>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2" dir="ltr">
+        <div class="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--content)] text-xs font-mono">
+          <span class="text-[var(--muted-foreground)]">CLK:</span>
+          <span id="clkCount" class="font-bold tabular-nums">0</span>
+          <span class="text-[var(--border)]">|</span>
+          <span class="text-[var(--muted-foreground)]">TMR:</span>
+          <span id="tmrCount" class="font-bold tabular-nums">0</span>
+        </div>
+
+        <button id="btnPlayPause" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90 transition cursor-pointer">
+          ▶ تشغيل تلقائي
+        </button>
+        <button id="btnStep" class="px-3 py-1.5 rounded-lg text-xs font-semibold border border-[var(--border)] bg-[var(--secondary)] text-[var(--secondary-foreground)] hover:opacity-90 transition cursor-pointer">
+          +1 Clock
+        </button>
+        <button id="btnReset" class="px-3 py-1.5 rounded-lg text-xs font-semibold border border-[var(--border)] bg-[var(--error)] text-white hover:opacity-90 transition cursor-pointer">
+          RST
+        </button>
+      </div>
+    </header>
+
+    <!-- Testbench Quick Scenarios -->
+    <section class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="text-xs font-semibold text-[var(--muted-foreground)]">سيناريوهات جاهزة (Testbench):</span>
+        <button data-scenario="dry" class="scenario-btn px-2.5 py-1 rounded-md text-xs border border-[var(--border)] bg-[var(--content)] hover:border-[var(--primary)] transition cursor-pointer">
+          1. تربة جافة (ري عادي)
+        </button>
+        <button data-scenario="hot" class="scenario-btn px-2.5 py-1 rounded-md text-xs border border-[var(--border)] bg-[var(--content)] hover:border-[var(--primary)] transition cursor-pointer">
+          2. حرارة عالية (Boost)
+        </button>
+        <button data-scenario="rain" class="scenario-btn px-2.5 py-1 rounded-md text-xs border border-[var(--border)] bg-[var(--content)] hover:border-[var(--primary)] transition cursor-pointer">
+          3. هطول مطر (توقف فوري)
+        </button>
+        <button data-scenario="tank" class="scenario-btn px-2.5 py-1 rounded-md text-xs border border-[var(--border)] bg-[var(--content)] hover:border-[var(--primary)] transition cursor-pointer">
+          4. خزان فارغ (إنذار أمان)
+        </button>
+        <button data-scenario="manual" class="scenario-btn px-2.5 py-1 rounded-md text-xs border border-[var(--border)] bg-[var(--content)] hover:border-[var(--primary)] transition cursor-pointer">
+          5. تشغيل يدوي (Manual)
+        </button>
+        <button data-scenario="optimal" class="scenario-btn px-2.5 py-1 rounded-md text-xs border border-[var(--border)] bg-[var(--content)] hover:border-[var(--primary)] transition cursor-pointer">
+          6. تربة مثالية (Idle)
+        </button>
+      </div>
+
+      <label class="flex items-center gap-2 text-xs text-[var(--muted-foreground)] cursor-pointer shrink-0">
+        <input id="chkAutoPhysics" type="checkbox" checked class="accent-[var(--primary)]" />
+        محاكاة ترطيب التربة تلقائياً أثناء الري
+      </label>
+    </section>
+
+    <!-- Main 3-Column Grid -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+
+      <!-- Column 1: Virtual FPGA Board (Inputs, LEDs, 7-Segment) -->
+      <section class="lg:col-span-5 bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-4">
+        <div class="flex items-center justify-between border-b border-[var(--card-border)] pb-2">
+          <h2 class="text-sm font-bold">لوحة الـ FPGA الافتراضية (Basys 3 Pinout)</h2>
+          <span id="stateBadge" class="px-2.5 py-0.5 rounded-full text-xs font-mono font-bold bg-[var(--content)] border border-[var(--border)]">
+            ST_IDLE
+          </span>
+        </div>
+
+        <!-- 7-Segment + Output LEDs -->
+        <div class="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center bg-[var(--content)] border border-[var(--border)] rounded-lg p-3">
+          <!-- 7-Segment SVG -->
+          <div class="sm:col-span-4 flex flex-col items-center gap-1.5">
+            <span class="text-xs text-[var(--muted-foreground)] font-mono">7-Segment (seg7)</span>
+            <svg viewBox="0 0 80 120" class="w-20 h-28 bg-[var(--card)] border border-[var(--border)] rounded-lg p-2">
+              <!-- a, b, c, d, e, f, g -->
+              <polygon id="seg-a" points="18,10 62,10 56,18 24,18" />
+              <polygon id="seg-b" points="64,12 64,56 56,50 56,20" />
+              <polygon id="seg-c" points="64,64 64,108 56,100 56,70" />
+              <polygon id="seg-d" points="18,110 62,110 56,102 24,102" />
+              <polygon id="seg-e" points="16,64 16,108 24,100 24,70" />
+              <polygon id="seg-f" points="16,12 16,56 24,50 24,20" />
+              <polygon id="seg-g" points="19,60 25,54 55,54 61,60 55,66 25,66" />
+            </svg>
+            <span id="seg7Bits" class="text-xs font-mono text-[var(--muted-foreground)]" dir="ltr">1000000</span>
+          </div>
+
+          <!-- Output LEDs -->
+          <div class="sm:col-span-8 space-y-2" dir="ltr">
+            <div class="text-xs font-semibold text-[var(--muted-foreground)] mb-1">Output LEDs</div>
+            <div class="grid grid-cols-2 gap-2 text-xs font-mono">
+              <div class="flex items-center justify-between px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--card)]">
+                <span>LD0 pump_on</span>
+                <span id="led-pump" class="w-3.5 h-3.5 rounded-full border border-[var(--border)]"></span>
+              </div>
+              <div class="flex items-center justify-between px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--card)]">
+                <span>LD1 valve_open</span>
+                <span id="led-valve" class="w-3.5 h-3.5 rounded-full border border-[var(--border)]"></span>
+              </div>
+              <div class="flex items-center justify-between px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--card)]">
+                <span>LD2 rain_led</span>
+                <span id="led-rain" class="w-3.5 h-3.5 rounded-full border border-[var(--border)]"></span>
+              </div>
+              <div class="flex items-center justify-between px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--card)]">
+                <span>LD3 alarm_led</span>
+                <span id="led-alarm" class="w-3.5 h-3.5 rounded-full border border-[var(--border)]"></span>
+              </div>
+            </div>
+            <div class="flex items-center justify-between px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--card)] text-xs font-mono">
+              <span>LD6..4 status_leds</span>
+              <div class="flex items-center gap-2">
+                <span id="led-s2" class="w-3 h-3 rounded-full border border-[var(--border)]"></span>
+                <span id="led-s1" class="w-3 h-3 rounded-full border border-[var(--border)]"></span>
+                <span id="led-s0" class="w-3 h-3 rounded-full border border-[var(--border)]"></span>
+                <span id="statusBits" class="font-bold ml-1">000</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Input Switches -->
+        <div class="space-y-3">
+          <div class="flex items-center justify-between">
+            <h3 class="text-xs font-bold text-[var(--muted-foreground)]">مفاتيح الحساسات والمدخلات (Slide Switches)</h3>
+          </div>
+
+          <!-- Soil Moisture Selector (SW1..SW0) -->
+          <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--content)] space-y-2">
+            <div class="flex items-center justify-between text-xs">
+              <span class="font-semibold">رطوبة التربة <span class="font-mono text-[var(--muted-foreground)]">(SW1..SW0)</span></span>
+              <span id="soilLabel" class="font-mono font-bold">00 (جافة)</span>
+            </div>
+            <div class="grid grid-cols-4 gap-1.5 text-xs" dir="ltr">
+              <button data-soil="00" class="soil-btn py-1.5 rounded border border-[var(--border)] font-mono cursor-pointer transition">00 Dry</button>
+              <button data-soil="01" class="soil-btn py-1.5 rounded border border-[var(--border)] font-mono cursor-pointer transition">01 Low</button>
+              <button data-soil="10" class="soil-btn py-1.5 rounded border border-[var(--border)] font-mono cursor-pointer transition">10 Opt</button>
+              <button data-soil="11" class="soil-btn py-1.5 rounded border border-[var(--border)] font-mono cursor-pointer transition">11 Wet</button>
+            </div>
+          </div>
+
+          <!-- Binary Switches SW2..SW6 -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+            <label class="flex items-center justify-between p-2.5 rounded-lg border border-[var(--border)] bg-[var(--content)] cursor-pointer">
+              <div>
+                <div class="font-semibold">حساس المطر</div>
+                <div class="font-mono text-[var(--muted-foreground)]">SW2: rain_sensor</div>
+              </div>
+              <input id="sw-rain" type="checkbox" class="w-4 h-4 accent-[var(--primary)]" />
+            </label>
+
+            <label class="flex items-center justify-between p-2.5 rounded-lg border border-[var(--border)] bg-[var(--content)] cursor-pointer">
+              <div>
+                <div class="font-semibold">الخزان فارغ</div>
+                <div class="font-mono text-[var(--muted-foreground)]">SW3: tank_empty</div>
+              </div>
+              <input id="sw-tank" type="checkbox" class="w-4 h-4 accent-[var(--error)]" />
+            </label>
+
+            <label class="flex items-center justify-between p-2.5 rounded-lg border border-[var(--border)] bg-[var(--content)] cursor-pointer">
+              <div>
+                <div class="font-semibold">حرارة مرتفعة</div>
+                <div class="font-mono text-[var(--muted-foreground)]">SW4: temp_high</div>
+              </div>
+              <input id="sw-temp" type="checkbox" class="w-4 h-4 accent-[var(--warning)]" />
+            </label>
+
+            <label class="flex items-center justify-between p-2.5 rounded-lg border border-[var(--border)] bg-[var(--content)] cursor-pointer">
+              <div>
+                <div class="font-semibold">الوضع اليدوي</div>
+                <div class="font-mono text-[var(--muted-foreground)]">SW6: mode_manual</div>
+              </div>
+              <input id="sw-manual-mode" type="checkbox" class="w-4 h-4 accent-[var(--primary)]" />
+            </label>
+
+            <label class="sm:col-span-2 flex items-center justify-between p-2.5 rounded-lg border border-[var(--border)] bg-[var(--content)] cursor-pointer">
+              <div>
+                <div class="font-semibold">مفتاح المضخة اليدوي (يعمل فقط في الوضع اليدوي)</div>
+                <div class="font-mono text-[var(--muted-foreground)]">SW5: manual_pump</div>
+              </div>
+              <input id="sw-manual-pump" type="checkbox" class="w-4 h-4 accent-[var(--success)]" />
+            </label>
+          </div>
+        </div>
+      </section>
+
+      <!-- Column 2: Animated Smart Farm & Tank + FSM State Diagram -->
+      <section class="lg:col-span-7 space-y-5">
+
+        <!-- Smart Farm Animation -->
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--card-border)] pb-2">
+            <h2 class="text-sm font-bold">المحاكاة المرئية للمزرعة والخزان (Live Physical View)</h2>
+            <span id="actionSummary" class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-[var(--content)] border border-[var(--border)]">
+              المضخة متوقفة — مراقبة الحساسات
+            </span>
+          </div>
+
+          <div class="w-full overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--content)]">
+            <svg id="farmSvg" viewBox="0 0 640 240" class="w-full h-auto block">
+              <!-- Sky & Sun / Rain Cloud -->
+              <g id="sunGroup">
+                <circle cx="575" cy="48" r="24" fill="#f59e0b" opacity="0.9" />
+                <text x="575" y="53" text-anchor="middle" font-size="12" font-weight="bold" fill="#ffffff" id="tempText">25°C</text>
+              </g>
+              <g id="rainCloudGroup" style="display:none;">
+                <ellipse cx="430" cy="42" rx="45" ry="18" fill="#64748b" />
+                <ellipse cx="458" cy="36" rx="28" ry="16" fill="#64748b" />
+                <ellipse cx="404" cy="40" rx="26" ry="14" fill="#64748b" />
+                <line x1="400" y1="62" x2="392" y2="82" stroke="#38bdf8" stroke-width="3" stroke-linecap="round" class="animate-rain" />
+                <line x1="425" y1="62" x2="417" y2="82" stroke="#38bdf8" stroke-width="3" stroke-linecap="round" class="animate-rain-2" />
+                <line x1="450" y1="62" x2="442" y2="82" stroke="#38bdf8" stroke-width="3" stroke-linecap="round" class="animate-rain" />
+                <line x1="472" y1="62" x2="464" y2="82" stroke="#38bdf8" stroke-width="3" stroke-linecap="round" class="animate-rain-2" />
+              </g>
+
+              <!-- Water Tank -->
+              <rect x="40" y="65" width="90" height="115" rx="8" fill="none" stroke="currentColor" stroke-width="3" opacity="0.7" />
+              <rect id="tankWaterRect" x="43" y="85" width="84" height="92" rx="5" fill="#0ea5e9" opacity="0.75" />
+              <text x="85" y="55" text-anchor="middle" font-size="12" font-weight="bold" fill="currentColor">خزان المياه</text>
+              <text id="tankStatusTxt" x="85" y="132" text-anchor="middle" font-size="12" font-weight="bold" fill="#ffffff">ممتلئ</text>
+
+              <!-- Pipe from Tank -> Pump -> Valve -> Sprinkler -->
+              <path d="M 130 155 L 345 155 L 345 105 L 405 105" fill="none" stroke="currentColor" stroke-width="8" opacity="0.25" stroke-linejoin="round" />
+              <path id="waterFlowPipe" d="M 130 155 L 345 155 L 345 105 L 405 105" fill="none" stroke="#0ea5e9" stroke-width="6" stroke-dasharray="10 6" stroke-linejoin="round" style="display:none;" />
+
+              <!-- Pump Unit -->
+              <rect x="165" y="135" width="64" height="40" rx="6" fill="var(--card)" stroke="currentColor" stroke-width="2" />
+              <text x="197" y="153" text-anchor="middle" font-size="12" font-weight="bold" fill="currentColor">Pump</text>
+              <text id="pumpTxt" x="197" y="168" text-anchor="middle" font-size="12" fill="#ef4444">OFF</text>
+
+              <!-- Solenoid Valve -->
+              <rect x="255" y="138" width="58" height="34" rx="6" fill="var(--card)" stroke="currentColor" stroke-width="2" />
+              <text x="284" y="159" text-anchor="middle" font-size="12" font-weight="bold" fill="currentColor" id="valveTxt">CLOSED</text>
+
+              <!-- Sprinkler Head & Water Drops -->
+              <rect x="398" y="97" width="16" height="16" rx="3" fill="currentColor" opacity="0.8" />
+              <g id="sprinklerDrops" style="display:none;">
+                <circle cx="406" cy="120" r="3.5" fill="#38bdf8" class="animate-drop" />
+                <circle cx="422" cy="122" r="3.5" fill="#38bdf8" class="animate-drop-delay" />
+                <circle cx="438" cy="120" r="3.5" fill="#38bdf8" class="animate-drop" />
+                <circle cx="454" cy="122" r="3.5" fill="#38bdf8" class="animate-drop-delay" />
+              </g>
+
+              <!-- Soil Ground -->
+              <rect id="soilGround" x="350" y="178" width="260" height="44" rx="8" fill="#d97706" opacity="0.7" />
+              <text id="soilGroundTxt" x="480" y="205" text-anchor="middle" font-size="12" font-weight="bold" fill="#ffffff">التربة: جافة (00)</text>
+
+              <!-- Plant -->
+              <path d="M 480 178 L 480 132" stroke="#16a34a" stroke-width="5" stroke-linecap="round" />
+              <ellipse cx="465" cy="146" rx="14" ry="7" transform="rotate(-25 465 146)" fill="#22c55e" />
+              <ellipse cx="495" cy="142" rx="14" ry="7" transform="rotate(25 495 142)" fill="#22c55e" />
+              <circle cx="480" cy="126" r="8" fill="#4ade80" />
+            </svg>
+          </div>
+        </div>
+
+        <!-- FSM State Diagram -->
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+          <div class="flex items-center justify-between border-b border-[var(--card-border)] pb-2">
+            <h2 class="text-sm font-bold">مخطط آلة الحالات (VHDL FSM State Graph)</h2>
+            <span class="text-xs text-[var(--muted-foreground)] font-mono">MAX_IRR=8 | MAX_HOT=12 | SOAK=4</span>
+          </div>
+
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-mono" dir="ltr">
+            <div id="node-ST_IDLE" class="fsm-node p-2.5 rounded-lg border border-[var(--border)] text-center space-y-1">
+              <div class="font-bold">ST_IDLE</div>
+              <div class="text-[var(--muted-foreground)]">000 | 7seg: 0</div>
+            </div>
+            <div id="node-ST_IRRIGATE_NORMAL" class="fsm-node p-2.5 rounded-lg border border-[var(--border)] text-center space-y-1">
+              <div class="font-bold">ST_IRR_NORMAL</div>
+              <div class="text-[var(--muted-foreground)]">001 | 7seg: 1</div>
+            </div>
+            <div id="node-ST_IRRIGATE_HOT" class="fsm-node p-2.5 rounded-lg border border-[var(--border)] text-center space-y-1">
+              <div class="font-bold">ST_IRR_HOT</div>
+              <div class="text-[var(--muted-foreground)]">010 | 7seg: H</div>
+            </div>
+            <div id="node-ST_SOAK_WAIT" class="fsm-node p-2.5 rounded-lg border border-[var(--border)] text-center space-y-1">
+              <div class="font-bold">ST_SOAK_WAIT</div>
+              <div class="text-[var(--muted-foreground)]">011 | 7seg: S</div>
+            </div>
+            <div id="node-ST_RAIN_HOLD" class="fsm-node p-2.5 rounded-lg border border-[var(--border)] text-center space-y-1">
+              <div class="font-bold">ST_RAIN_HOLD</div>
+              <div class="text-[var(--muted-foreground)]">100 | 7seg: r</div>
+            </div>
+            <div id="node-ST_MANUAL_OVERRIDE" class="fsm-node p-2.5 rounded-lg border border-[var(--border)] text-center space-y-1">
+              <div class="font-bold">ST_MANUAL</div>
+              <div class="text-[var(--muted-foreground)]">101 | 7seg: A</div>
+            </div>
+            <div id="node-ST_TANK_FAULT" class="fsm-node sm:col-span-2 p-2.5 rounded-lg border border-[var(--border)] text-center space-y-1">
+              <div class="font-bold">ST_TANK_FAULT (Safety Lockout)</div>
+              <div class="text-[var(--muted-foreground)]">110 | 7seg: E | alarm_led=1</div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Live Digital Waveform Viewer (ModelSim / Vivado Style) -->
+    <section class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-2">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h2 class="text-sm font-bold">مخطط الموجات الرقمية المباشر (Live Simulation Waveforms)</h2>
+        <span class="text-xs text-[var(--muted-foreground)] font-mono">آخر 28 دورة ساعة (Clock Cycles)</span>
+      </div>
+      <div class="w-full overflow-x-auto rounded-lg border border-[var(--border)] bg-[var(--content)]">
+        <canvas id="waveCanvas" width="960" height="270" class="w-full min-w-[680px] h-auto block"></canvas>
+      </div>
+    </section>
+
+  </div>
+
+  <script>
+    // VHDL Constants matching smart_irrigation_controller.vhd
+    const MAX_IRR_CYCLES = 8;
+    const MAX_HOT_CYCLES = 12;
+    const SOAK_CYCLES = 4;
+
+    const SEG7_MAP = {
+      ST_IDLE:            { bits: '1000000', char: '0', led: '000' },
+      ST_IRRIGATE_NORMAL: { bits: '1111001', char: '1', led: '001' },
+      ST_IRRIGATE_HOT:    { bits: '0001001', char: 'H', led: '010' },
+      ST_SOAK_WAIT:       { bits: '0010010', char: 'S', led: '011' },
+      ST_RAIN_HOLD:       { bits: '0101111', char: 'r', led: '100' },
+      ST_MANUAL_OVERRIDE: { bits: '0001000', char: 'A', led: '101' },
+      ST_TANK_FAULT:      { bits: '0000110', char: 'E', led: '110' }
+    };
+
+    // Simulator State
+    const sim = {
+      clkCount: 0,
+      currentState: 'ST_IDLE',
+      timerCnt: 0,
+      soilMoisture: '00', // Dry by default for immediate action
+      rainSensor: false,
+      tankEmpty: false,
+      tempHigh: false,
+      modeManual: false,
+      manualPump: false,
+      autoRunning: false,
+      autoInterval: null,
+      physicsTick: 0,
+      history: []
+    };
+
+    // DOM refs
+    const clkCountEl = document.getElementById('clkCount');
+    const tmrCountEl = document.getElementById('tmrCount');
+    const btnPlayPause = document.getElementById('btnPlayPause');
+    const btnStep = document.getElementById('btnStep');
+    const btnReset = document.getElementById('btnReset');
+    const chkAutoPhysics = document.getElementById('chkAutoPhysics');
+
+    const swRain = document.getElementById('sw-rain');
+    const swTank = document.getElementById('sw-tank');
+    const swTemp = document.getElementById('sw-temp');
+    const swManualMode = document.getElementById('sw-manual-mode');
+    const swManualPump = document.getElementById('sw-manual-pump');
+
+    // Compute combinational outputs exactly as VHDL process 3
+    function getOutputs() {
+      const s = sim.currentState;
+      let pump_on = false;
+      let valve_open = false;
+      let rain_led = false;
+      let alarm_led = false;
+
+      if (s === 'ST_IRRIGATE_NORMAL' || s === 'ST_IRRIGATE_HOT') {
+        pump_on = true;
+        valve_open = true;
+      } else if (s === 'ST_RAIN_HOLD') {
+        rain_led = true;
+      } else if (s === 'ST_MANUAL_OVERRIDE') {
+        if (!sim.tankEmpty && sim.manualPump) {
+          pump_on = true;
+          valve_open = true;
+        }
+      } else if (s === 'ST_TANK_FAULT') {
+        alarm_led = true;
+      }
+
+      return {
+        pump_on,
+        valve_open,
+        rain_led,
+        alarm_led,
+        status_leds: SEG7_MAP[s].led,
+        seg7: SEG7_MAP[s].bits,
+        segChar: SEG7_MAP[s].char
+      };
+    }
+
+    // Rising edge clock step matching VHDL processes 1 & 2
+    function stepClock(isReset = false) {
+      sim.clkCount += 1;
+
+      if (isReset) {
+        sim.currentState = 'ST_IDLE';
+        sim.timerCnt = 0;
+        sim.physicsTick = 0;
+      } else {
+        // Optional physical soil moisture response when watering/raining
+        if (chkAutoPhysics.checked) {
+          const outPre = getOutputs();
+          if (outPre.pump_on || sim.rainSensor) {
+            sim.physicsTick += 1;
+            if (sim.physicsTick >= 4) {
+              sim.physicsTick = 0;
+              if (sim.soilMoisture === '00') sim.soilMoisture = '01';
+              else if (sim.soilMoisture === '01') sim.soilMoisture = '10';
+            }
+          } else {
+            sim.physicsTick = 0;
+          }
+        }
+
+        let nextState = sim.currentState;
+        let timerReset = false;
+        let timerEnable = false;
+
+        switch (sim.currentState) {
+          case 'ST_IDLE':
+            timerReset = true;
+            if (sim.tankEmpty) nextState = 'ST_TANK_FAULT';
+            else if (sim.modeManual) nextState = 'ST_MANUAL_OVERRIDE';
+            else if (sim.rainSensor) nextState = 'ST_RAIN_HOLD';
+            else if (sim.soilMoisture === '00') {
+              nextState = sim.tempHigh ? 'ST_IRRIGATE_HOT' : 'ST_IRRIGATE_NORMAL';
+            } else if (sim.soilMoisture === '01' && sim.tempHigh) {
+              nextState = 'ST_IRRIGATE_HOT';
+            }
+            break;
+
+          case 'ST_IRRIGATE_NORMAL':
+            timerEnable = true;
+            if (sim.tankEmpty) { nextState = 'ST_TANK_FAULT'; timerReset = true; }
+            else if (sim.modeManual) { nextState = 'ST_MANUAL_OVERRIDE'; timerReset = true; }
+            else if (sim.rainSensor) { nextState = 'ST_RAIN_HOLD'; timerReset = true; }
+            else if (sim.soilMoisture === '10' || sim.soilMoisture === '11') {
+              nextState = 'ST_IDLE'; timerReset = true;
+            } else if (sim.tempHigh) {
+              nextState = 'ST_IRRIGATE_HOT';
+            } else if (sim.timerCnt >= MAX_IRR_CYCLES - 1) {
+              nextState = 'ST_SOAK_WAIT'; timerReset = true;
+            }
+            break;
+
+          case 'ST_IRRIGATE_HOT':
+            timerEnable = true;
+            if (sim.tankEmpty) { nextState = 'ST_TANK_FAULT'; timerReset = true; }
+            else if (sim.modeManual) { nextState = 'ST_MANUAL_OVERRIDE'; timerReset = true; }
+            else if (sim.rainSensor) { nextState = 'ST_RAIN_HOLD'; timerReset = true; }
+            else if (sim.soilMoisture === '10' || sim.soilMoisture === '11') {
+              nextState = 'ST_IDLE'; timerReset = true;
+            } else if (sim.timerCnt >= MAX_HOT_CYCLES - 1) {
+              nextState = 'ST_SOAK_WAIT'; timerReset = true;
+            }
+            break;
+
+          case 'ST_SOAK_WAIT':
+            timerEnable = true;
+            if (sim.tankEmpty) { nextState = 'ST_TANK_FAULT'; timerReset = true; }
+            else if (sim.modeManual) { nextState = 'ST_MANUAL_OVERRIDE'; timerReset = true; }
+            else if (sim.rainSensor) { nextState = 'ST_RAIN_HOLD'; timerReset = true; }
+            else if (sim.timerCnt >= SOAK_CYCLES - 1) {
+              nextState = 'ST_IDLE'; timerReset = true;
+            }
+            break;
+
+          case 'ST_RAIN_HOLD':
+            timerReset = true;
+            if (sim.tankEmpty) nextState = 'ST_TANK_FAULT';
+            else if (sim.modeManual) nextState = 'ST_MANUAL_OVERRIDE';
+            else if (!sim.rainSensor) nextState = 'ST_IDLE';
+            break;
+
+          case 'ST_MANUAL_OVERRIDE':
+            timerReset = true;
+            if (sim.tankEmpty) nextState = 'ST_TANK_FAULT';
+            else if (!sim.modeManual) nextState = 'ST_IDLE';
+            break;
+
+          case 'ST_TANK_FAULT':
+            timerReset = true;
+            if (!sim.tankEmpty) nextState = 'ST_IDLE';
+            break;
+        }
+
+        sim.currentState = nextState;
+        if (timerReset) sim.timerCnt = 0;
+        else if (timerEnable && sim.timerCnt < 63) sim.timerCnt += 1;
+      }
+
+      const out = getOutputs();
+      sim.history.push({
+        clk: sim.clkCount,
+        soil: sim.soilMoisture,
+        rain: sim.rainSensor ? 1 : 0,
+        tank: sim.tankEmpty ? 1 : 0,
+        temp: sim.tempHigh ? 1 : 0,
+        pump: out.pump_on ? 1 : 0,
+        rainLed: out.rain_led ? 1 : 0,
+        alarmLed: out.alarm_led ? 1 : 0,
+        stateChar: out.segChar,
+        state: sim.currentState
+      });
+      if (sim.history.length > 28) sim.history.shift();
+
+      renderAll();
+    }
+
+    function setLed(id, active, colorVar) {
+      const el = document.getElementById(id);
+      if (active) {
+        el.style.backgroundColor = colorVar;
+        el.style.boxShadow = `0 0 8px ${colorVar}`;
+      } else {
+        el.style.backgroundColor = 'transparent';
+        el.style.boxShadow = 'none';
+      }
+    }
+
+    function renderAll() {
+      const out = getOutputs();
+      const styles = getComputedStyle(document.documentElement);
+      const cSuccess = styles.getPropertyValue('--success').trim() || '#22c55e';
+      const cWarn = styles.getPropertyValue('--warning').trim() || '#f59e0b';
+      const cErr = styles.getPropertyValue('--error').trim() || '#ef4444';
+      const cPrim = styles.getPropertyValue('--primary').trim() || '#3b82f6';
+      const cMuted = styles.getPropertyValue('--border').trim() || '#64748b';
+
+      clkCountEl.textContent = sim.clkCount;
+      tmrCountEl.textContent = sim.timerCnt;
+      document.getElementById('stateBadge').textContent = sim.currentState;
+      document.getElementById('seg7Bits').textContent = out.seg7;
+      document.getElementById('statusBits').textContent = out.status_leds;
+
+      // Sync switches UI
+      swRain.checked = sim.rainSensor;
+      swTank.checked = sim.tankEmpty;
+      swTemp.checked = sim.tempHigh;
+      swManualMode.checked = sim.modeManual;
+      swManualPump.checked = sim.manualPump;
+
+      // Soil buttons
+      const soilNames = { '00': '00 (جافة جداً)', '01': '01 (منخفضة)', '10': '10 (مثالية)', '11': '11 (مشبعة)' };
+      document.getElementById('soilLabel').textContent = soilNames[sim.soilMoisture];
+      document.querySelectorAll('.soil-btn').forEach(btn => {
+        const active = btn.dataset.soil === sim.soilMoisture;
+        btn.style.backgroundColor = active ? cPrim : 'transparent';
+        btn.style.color = active ? '#ffffff' : 'inherit';
+        btn.style.fontWeight = active ? 'bold' : 'normal';
+      });
+
+      // 7-Segment rendering (active-low: '0' = ON, index 0 = g, index 6 = a)
+      const segIds = ['seg-g', 'seg-f', 'seg-e', 'seg-d', 'seg-c', 'seg-b', 'seg-a'];
+      for (let i = 0; i < 7; i++) {
+        const isOn = out.seg7[i] === '0';
+        const poly = document.getElementById(segIds[i]);
+        poly.setAttribute('fill', isOn ? cErr : cMuted);
+        poly.setAttribute('opacity', isOn ? '1' : '0.2');
+      }
+
+      // LEDs
+      setLed('led-pump', out.pump_on, cSuccess);
+      setLed('led-valve', out.valve_open, cPrim);
+      setLed('led-rain', out.rain_led, cWarn);
+      setLed('led-alarm', out.alarm_led, cErr);
+      setLed('led-s2', out.status_leds[0] === '1', cPrim);
+      setLed('led-s1', out.status_leds[1] === '1', cPrim);
+      setLed('led-s0', out.status_leds[2] === '1', cPrim);
+
+      // Farm SVG Animation
+      document.getElementById('rainCloudGroup').style.display = sim.rainSensor ? 'block' : 'none';
+      document.getElementById('tempText').textContent = sim.tempHigh ? '40°C' : '25°C';
+      document.getElementById('sunGroup').querySelector('circle').setAttribute('fill', sim.tempHigh ? '#ef4444' : '#f59e0b');
+
+      const tankWater = document.getElementById('tankWaterRect');
+      const tankTxt = document.getElementById('tankStatusTxt');
+      if (sim.tankEmpty) {
+        tankWater.setAttribute('y', '165');
+        tankWater.setAttribute('height', '12');
+        tankWater.setAttribute('fill', '#ef4444');
+        tankTxt.textContent = 'فارغ!';
+        tankTxt.setAttribute('fill', '#ef4444');
+      } else {
+        tankWater.setAttribute('y', '85');
+        tankWater.setAttribute('height', '92');
+        tankWater.setAttribute('fill', '#0ea5e9');
+        tankTxt.textContent = 'ممتلئ';
+        tankTxt.setAttribute('fill', '#ffffff');
+      }
+
+      document.getElementById('waterFlowPipe').style.display = out.pump_on ? 'block' : 'none';
+      document.getElementById('sprinklerDrops').style.display = out.pump_on ? 'block' : 'none';
+      document.getElementById('pumpTxt').textContent = out.pump_on ? 'ON' : 'OFF';
+      document.getElementById('pumpTxt').setAttribute('fill', out.pump_on ? '#22c55e' : '#ef4444');
+      document.getElementById('valveTxt').textContent = out.valve_open ? 'OPEN' : 'CLOSED';
+
+      const soilColors = { '00': '#d97706', '01': '#ca8a04', '10': '#16a34a', '11': '#0284c7' };
+      document.getElementById('soilGround').setAttribute('fill', soilColors[sim.soilMoisture]);
+      document.getElementById('soilGroundTxt').textContent = 'التربة: ' + soilNames[sim.soilMoisture];
+
+      const summaries = {
+        ST_IDLE: 'المضخة متوقفة — مراقبة الحساسات',
+        ST_IRRIGATE_NORMAL: 'المضخة تعمل — ري تلقائي للتربة الجافة',
+        ST_IRRIGATE_HOT: 'المضخة تعمل — ري مكثف بسبب الحرارة المرتفعة',
+        ST_SOAK_WAIT: 'فترة انتظار لتشرب التربة ومنع إهدار المياه',
+        ST_RAIN_HOLD: 'تم إيقاف الري مؤقتاً بسبب هطول المطر',
+        ST_MANUAL_OVERRIDE: out.pump_on ? 'التشغيل اليدوي مفعّل (المضخة تعمل)' : 'الوضع اليدوي مفعّل (المضخة متوقفة)',
+        ST_TANK_FAULT: 'إنذار أمان! الخزان فارغ — تم إيقاف المضخة'
+      };
+      document.getElementById('actionSummary').textContent = summaries[sim.currentState];
+
+      // FSM Nodes highlight
+      document.querySelectorAll('.fsm-node').forEach(node => {
+        const isCurrent = node.id === 'node-' + sim.currentState;
+        node.style.borderColor = isCurrent ? cPrim : cMuted;
+        node.style.borderWidth = isCurrent ? '2px' : '1px';
+        node.style.backgroundColor = isCurrent ? 'color-mix(in srgb, var(--primary) 16%, transparent)' : 'transparent';
+      });
+
+      drawWaveforms();
+    }
+
+    function drawWaveforms() {
+      const canvas = document.getElementById('waveCanvas');
+      const ctx = canvas.getContext('2d');
+      const styles = getComputedStyle(document.documentElement);
+
+      const fg = styles.getPropertyValue('--foreground').trim() || '#e2e8f0';
+      const muted = styles.getPropertyValue('--muted-foreground').trim() || '#94a3b8';
+      const border = styles.getPropertyValue('--border').trim() || '#334155';
+      const prim = styles.getPropertyValue('--primary').trim() || '#3b82f6';
+      const succ = styles.getPropertyValue('--success').trim() || '#22c55e';
+      const warn = styles.getPropertyValue('--warning').trim() || '#f59e0b';
+      const err = styles.getPropertyValue('--error').trim() || '#ef4444';
+
+      const W = canvas.width;
+      const H = canvas.height;
+      ctx.clearRect(0, 0, W, H);
+
+      const labelW = 135;
+      const plotW = W - labelW - 16;
+      const cols = 28;
+      const stepW = plotW / cols;
+
+      const rows = [
+        { name: 'clk',         type: 'clk',  color: muted },
+        { name: 'soil[1:0]',   type: 'bus',  key: 'soil',     color: warn },
+        { name: 'rain_sensor', type: 'bit',  key: 'rain',     color: prim },
+        { name: 'tank_empty',  type: 'bit',  key: 'tank',     color: err },
+        { name: 'temp_high',   type: 'bit',  key: 'temp',     color: warn },
+        { name: 'pump_on',     type: 'bit',  key: 'pump',     color: succ },
+        { name: 'rain_led',    type: 'bit',  key: 'rainLed',  color: prim },
+        { name: 'alarm_led',   type: 'bit',  key: 'alarmLed', color: err },
+        { name: 'state (7seg)',type: 'bus',  key: 'stateChar',color: fg }
+      ];
+
+      const rowH = (H - 22) / rows.length;
+
+      // Vertical grid lines
+      ctx.strokeStyle = border;
+      ctx.lineWidth = 0.6;
+      for (let c = 0; c <= cols; c++) {
+        const x = labelW + c * stepW;
+        ctx.beginPath();
+        ctx.moveTo(x, 16);
+        ctx.lineTo(x, H - 6);
+        ctx.stroke();
+      }
+
+      ctx.font = '12px monospace';
+      ctx.textBaseline = 'middle';
+
+      rows.forEach((r, idx) => {
+        const yTop = 18 + idx * rowH;
+        const yMid = yTop + rowH / 2;
+        const yHigh = yTop + 4;
+        const yLow = yTop + rowH - 5;
+
+        // Label
+        ctx.fillStyle = fg;
+        ctx.textAlign = 'left';
+        ctx.fillText(r.name, 10, yMid);
+
+        // Divider
+        ctx.strokeStyle = border;
+        ctx.lineWidth = 0.5;
+        ctx.beginPath();
+        ctx.moveTo(0, yTop + rowH);
+        ctx.lineTo(W, yTop + rowH);
+        ctx.stroke();
+
+        if (sim.history.length === 0) return;
+
+        ctx.strokeStyle = r.color;
+        ctx.lineWidth = 2;
+
+        if (r.type === 'clk') {
+          ctx.beginPath();
+          sim.history.forEach((h, i) => {
+            const x0 = labelW + i * stepW;
+            const xm = x0 + stepW / 2;
+            const x1 = x0 + stepW;
+            if (i === 0) ctx.moveTo(x0, yLow);
+            ctx.lineTo(x0, yHigh);
+            ctx.lineTo(xm, yHigh);
+            ctx.lineTo(xm, yLow);
+            ctx.lineTo(x1, yLow);
+          });
+          ctx.stroke();
+        } else if (r.type === 'bit') {
+          ctx.beginPath();
+          sim.history.forEach((h, i) => {
+            const x0 = labelW + i * stepW;
+            const x1 = x0 + stepW;
+            const y = h[r.key] ? yHigh : yLow;
+            if (i === 0) ctx.moveTo(x0, y);
+            else ctx.lineTo(x0, y);
+            ctx.lineTo(x1, y);
+          });
+          ctx.stroke();
+        } else if (r.type === 'bus') {
+          sim.history.forEach((h, i) => {
+            const x0 = labelW + i * stepW;
+            const x1 = x0 + stepW;
+            ctx.strokeStyle = r.color;
+            ctx.beginPath();
+            ctx.moveTo(x0, yHigh);
+            ctx.lineTo(x1, yHigh);
+            ctx.moveTo(x0, yLow);
+            ctx.lineTo(x1, yLow);
+            if (i === 0 || sim.history[i - 1][r.key] !== h[r.key]) {
+              ctx.moveTo(x0, yHigh);
+              ctx.lineTo(x0, yLow);
+            }
+            ctx.stroke();
+
+            if (i === 0 || sim.history[i - 1][r.key] !== h[r.key]) {
+              ctx.fillStyle = r.color;
+              ctx.textAlign = 'center';
+              ctx.fillText(h[r.key], x0 + stepW / 2, yMid);
+            }
+          });
+        }
+      });
+    }
+
+    // Event bindings
+    function toggleAuto(forceState) {
+      const next = forceState !== undefined ? forceState : !sim.autoRunning;
+      sim.autoRunning = next;
+      if (sim.autoRunning) {
+        btnPlayPause.textContent = '⏸ إيقاف مؤقت';
+        sim.autoInterval = setInterval(() => stepClock(false), 650);
+      } else {
+        btnPlayPause.textContent = '▶ تشغيل تلقائي';
+        clearInterval(sim.autoInterval);
+      }
+    }
+
+    btnPlayPause.addEventListener('click', () => toggleAuto());
+    btnStep.addEventListener('click', () => stepClock(false));
+    btnReset.addEventListener('click', () => stepClock(true));
+
+    document.querySelectorAll('.soil-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        sim.soilMoisture = btn.dataset.soil;
+        renderAll();
+      });
+    });
+
+    swRain.addEventListener('change', () => { sim.rainSensor = swRain.checked; renderAll(); });
+    swTank.addEventListener('change', () => { sim.tankEmpty = swTank.checked; renderAll(); });
+    swTemp.addEventListener('change', () => { sim.tempHigh = swTemp.checked; renderAll(); });
+    swManualMode.addEventListener('change', () => { sim.modeManual = swManualMode.checked; renderAll(); });
+    swManualPump.addEventListener('change', () => { sim.manualPump = swManualPump.checked; renderAll(); });
+
+    // Quick Testbench Scenarios
+    document.querySelectorAll('.scenario-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const sc = btn.dataset.scenario;
+        sim.rainSensor = false;
+        sim.tankEmpty = false;
+        sim.tempHigh = false;
+        sim.modeManual = false;
+        sim.manualPump = false;
+
+        if (sc === 'dry') {
+          sim.soilMoisture = '00';
+        } else if (sc === 'hot') {
+          sim.soilMoisture = '01';
+          sim.tempHigh = true;
+        } else if (sc === 'rain') {
+          sim.soilMoisture = '00';
+          sim.rainSensor = true;
+        } else if (sc === 'tank') {
+          sim.soilMoisture = '00';
+          sim.tankEmpty = true;
+        } else if (sc === 'manual') {
+          sim.soilMoisture = '10';
+          sim.modeManual = true;
+          sim.manualPump = true;
+        } else if (sc === 'optimal') {
+          sim.soilMoisture = '10';
+        }
+
+        stepClock(false);
+        if (!sim.autoRunning) toggleAuto(true);
+      });
+    });
+
+    window.addEventListener('themechange', renderAll);
+
+    // Initialize with 1 reset cycle + 1 normal cycle
+    stepClock(true);
+    stepClock(false);
+  </script>
+</body>
+</html>
